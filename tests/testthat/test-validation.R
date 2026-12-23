@@ -76,6 +76,74 @@ test_that("detect_llm_provider errors without the required API key", {
 
 })
 
+test_that("detect_llm_provider preserves OpenAI model names and dated snapshots", {
+
+  models <- c(
+    "gpt-4o-2024-08-06",
+    "gpt-4o-mini",
+    "gpt-4o-mini-2024-07-18",
+    "gpt-4.1",
+    "gpt-4.1-mini",
+    "gpt-4-turbo-2024-04-09",
+    "gpt-5",
+    "gpt-5.4-mini-2026-03-17",
+    "o3-mini"
+  )
+
+  for (m in models) {
+    res <- AIGENIE:::detect_llm_provider(m, openai.API = "fake-key-for-test")
+    expect_equal(res$provider, "openai", info = m)
+    expect_equal(res$model, m, info = m)
+  }
+
+  # Explicit OpenAI/ prefix is stripped without altering the model name
+  prefixed <- AIGENIE:::detect_llm_provider(
+    "OpenAI/gpt-4o-2024-08-06",
+    openai.API = "fake-key-for-test"
+  )
+  expect_equal(prefixed$provider, "openai")
+  expect_equal(prefixed$model, "gpt-4o-2024-08-06")
+
+  # Exact official model names normalize casing
+  cased <- AIGENIE:::detect_llm_provider("GPT-4o", openai.API = "fake-key-for-test")
+  expect_equal(cased$provider, "openai")
+  expect_equal(cased$model, "gpt-4o")
+
+})
+
+test_that("detect_llm_provider routes future GPT and o-series models to OpenAI", {
+
+  for (m in c("gpt-5.4-mini-2026-03-17", "gpt-6-sol", "gpt-6", "o3-mini", "o4-mini")) {
+    only_openai <- AIGENIE:::detect_llm_provider(m, openai.API = "fake-key-for-test")
+    both_keys <- AIGENIE:::detect_llm_provider(
+      m,
+      openai.API = "fake-key-for-test",
+      groq.API = "fake-groq-key"
+    )
+    expect_equal(only_openai$provider, "openai", info = m)
+    expect_equal(both_keys$provider, "openai", info = m)
+    expect_equal(both_keys$model, m, info = m)
+  }
+
+  # Should error for missing openai.API rather than falling back to Groq
+  expect_error(
+    AIGENIE:::detect_llm_provider("gpt-6-sol", groq.API = "fake-groq-key"),
+    regexp = "openai\\.API"
+  )
+
+  # Groq-hosted OpenAI open-weight models must still route to Groq
+  for (m in c("openai/gpt-oss-120b", "Groq/openai/gpt-oss-120b")) {
+    res <- AIGENIE:::detect_llm_provider(
+      m,
+      openai.API = "fake-key-for-test",
+      groq.API = "fake-groq-key"
+    )
+    expect_equal(res$provider, "groq", info = m)
+    expect_equal(res$model, "openai/gpt-oss-120b", info = m)
+  }
+
+})
+
 test_that("create_system.role returns a non-empty string", {
 
   sr <- AIGENIE:::create_system.role(

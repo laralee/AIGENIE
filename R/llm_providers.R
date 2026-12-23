@@ -25,15 +25,14 @@
 detect_llm_provider <- function(model, groq.API = NULL, openai.API = NULL,
                                  hf.token = NULL, anthropic.API = NULL) {
 
-  model_lower <- tolower(trimws(model))
+  model <- trimws(model)
+  model_lower <- tolower(model)
 
   # OpenAI models
   openai_models <- c(
     "gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-4", "gpt-4-32k",
     "gpt-3.5-turbo", "gpt-3.5-turbo-16k", "o1", "o1-mini", "o1-preview"
   )
-
-  openai_patterns <- c("gpt-4", "gpt-3.5", "o1-", "chatgpt", "gpt-5")
 
   # Anthropic Claude models
   anthropic_patterns <- c("claude-")
@@ -100,21 +99,38 @@ detect_llm_provider <- function(model, groq.API = NULL, openai.API = NULL,
   provider <- NULL
   normalized_model <- model
 
-  # Check if it's clearly an OpenAI model
-  is_openai <- model_lower %in% tolower(openai_models) ||
-    any(sapply(openai_patterns, function(p) grepl(p, model_lower, fixed = TRUE)))
+  # Check for an explicit provider prefix (e.g., "OpenAI/...", "Groq/...")
+  explicit_prefix <- NULL
+  if (grepl("^(OpenAI|Groq|Anthropic|HuggingFace)/", model)) {
+    explicit_prefix <- sub("/.*$", "", model)
+  }
+  bare_lower <- if (!is.null(explicit_prefix)) {
+    tolower(sub("^(OpenAI|Groq|Anthropic|HuggingFace)/", "", model))
+  } else {
+    model_lower
+  }
+
+  # Check if it's clearly an OpenAI model (explicit prefix, exact match, or gpt-/o-series/chatgpt prefix)
+  is_openai <- identical(explicit_prefix, "OpenAI") ||
+    (is.null(explicit_prefix) &&
+      (bare_lower %in% tolower(openai_models) ||
+        grepl("^(gpt-|o[1-9]($|[-.])|chatgpt)", bare_lower)))
 
   # Check if it's an Anthropic Claude model
-  is_anthropic <- any(sapply(anthropic_patterns, function(p) grepl(p, model_lower, fixed = TRUE)))
+  is_anthropic <- identical(explicit_prefix, "Anthropic") ||
+    (is.null(explicit_prefix) &&
+      any(sapply(anthropic_patterns, function(p) grepl(p, bare_lower, fixed = TRUE))))
 
-  # Check if it's a Groq-hosted model (exact match in hardcoded list)
-  is_groq <- model_lower %in% tolower(groq_models)
+  # Check if it's a Groq-hosted model (explicit prefix or exact match in hardcoded list)
+  is_groq <- identical(explicit_prefix, "Groq") ||
+    (is.null(explicit_prefix) && bare_lower %in% tolower(groq_models))
 
   # Models with "/" could be HuggingFace OR Groq (Groq now hosts models with
   # HuggingFace-style IDs like "meta-llama/llama-4-maverick-17b-128e-instruct").
   # If groq.API is provided, prefer Groq for slash-style models.
-  has_slash <- grepl("/", model)
-  is_huggingface <- has_slash && !is_openai && !is_groq && !is_anthropic && is.null(groq.API)
+  has_slash <- is.null(explicit_prefix) && grepl("/", model)
+  is_huggingface <- identical(explicit_prefix, "HuggingFace") ||
+    (has_slash && !is_openai && !is_groq && !is_anthropic && is.null(groq.API))
 
   # If the model has a slash and groq.API is provided (but not in hardcoded list),
   # route to Groq — the user explicitly provided a Groq key
@@ -126,13 +142,10 @@ detect_llm_provider <- function(model, groq.API = NULL, openai.API = NULL,
            call. = FALSE)
     }
     provider <- "openai"
-    # Normalize to official model name
-    for (official in openai_models) {
-      if (grepl(tolower(official), model_lower, fixed = TRUE) ||
-          model_lower == tolower(official)) {
-        normalized_model <- official
-        break
-      }
+    # Preserve the requested model name; only normalize casing on exact official matches
+    idx <- which(tolower(openai_models) == bare_lower)
+    if (length(idx) > 0) {
+      normalized_model <- openai_models[idx[1]]
     }
   } else if (is_anthropic) {
     if (is.null(anthropic.API)) {
@@ -148,7 +161,7 @@ detect_llm_provider <- function(model, groq.API = NULL, openai.API = NULL,
     }
     provider <- "groq"
     # Find exact match in groq_models (for hardcoded models)
-    idx <- which(tolower(groq_models) == model_lower)
+    idx <- which(tolower(groq_models) == bare_lower)
     if (length(idx) > 0) {
       normalized_model <- groq_models[idx[1]]
     }
